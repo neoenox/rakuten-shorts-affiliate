@@ -19,7 +19,6 @@ clips.json:
 import argparse
 import json
 import random
-import shutil
 import sys
 import uuid
 from pathlib import Path
@@ -50,6 +49,11 @@ def queue_state():
 
 def wait(pid, limit=3600, poll=15):
     return _fv.wait(pid, BASE, limit, poll)
+
+
+def wait_for_clip(pid, dest, output_root, limit=3600):
+    """完了ポーリング・成功判定・mp4 のコピーは共通 API に任せる。"""
+    return _fv.wait_for_clip(pid, dest, base=BASE, output_root=output_root, limit=limit)
 
 
 def video_of(entry, output_root):
@@ -98,17 +102,15 @@ def main():
                 'client_id': str(uuid.uuid4())}
         pid = post('/prompt', body)['prompt_id']
         print('[queued] %s -> %s (seed=%d)' % (name, pid, seed), flush=True)
-        entry, st = wait(pid, args.timeout)
-        if st != 'success':
-            print('[failed] %s: %s' % (name, st), flush=True)
-            if entry:
-                print(json.dumps(entry.get('status', {}), ensure_ascii=False)[:800])
+        try:
+            wait_for_clip(pid, dest, out_root, args.timeout)
+        except _fv.ClipFailed as exc:
+            print('[failed] %s: %s' % (name, exc), flush=True)
+            if exc.entry:
+                print(json.dumps(exc.entry.get('status', {}), ensure_ascii=False)[:800])
             continue
-        src = video_of(entry, out_root)
-        if not src or not src.exists():
-            print('[failed] %s: 出力mp4が見つからない (%s)' % (name, src))
-            continue
-        shutil.copy2(src, dest)
+        # 完了済みなので、サマリ表示用に history を読むだけ（再ポーリングはしない）。
+        entry, _ = wait(pid)
         clip['seed'] = seed
         save_spec(args.spec, spec)
         outputs = (entry or {}).get('outputs') or {}
